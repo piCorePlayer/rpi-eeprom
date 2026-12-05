@@ -21,15 +21,28 @@ args = sys.argv[1:]
 state_file = Path(os.environ["MOCK_GH_STATE"])
 state = json.loads(state_file.read_text())
 if args[0] == "api":
-    print(json.dumps([list(state.values())]))
+    if "repos/raspberrypi/rpi-eeprom/contents/debian/changelog" in args:
+        if "--method" not in args or args[args.index("--method") + 1] != "GET":
+            sys.exit("Changelog request must use GET")
+        if "-f" not in args or not args[args.index("-f") + 1].startswith("ref="):
+            sys.exit("Changelog request must specify a branch")
+        if os.environ.get("FAIL_CHANGELOG"):
+            sys.exit("Simulated changelog fetch failure")
+        print(Path(os.environ["MOCK_CHANGELOG"]).read_text(), end="")
+    else:
+        print(json.dumps([list(state.values())]))
     sys.exit(0)
 action, tag = args[1:3]
 if action == "create":
     if os.environ.get("FAIL_CREATE") == tag:
         sys.exit("Simulated release creation failure")
     state[tag] = {"tag_name": tag, "draft": True}
+    state[tag]["notes"] = Path(args[args.index("--notes-file") + 1]).read_text()
 elif action == "upload":
     state[tag]["package"] = Path("rpi-eeprom.tcz").read_text()
+    state[tag]["notes_asset"] = Path("release_notes.md").read_text()
+elif action == "edit" and "--notes-file" in args:
+    state[tag]["notes"] = Path(args[args.index("--notes-file") + 1]).read_text()
 elif action == "edit" and "--draft=false" in args:
     if os.environ.get("FAIL_PUBLISH") == tag:
         sys.exit("Simulated publication failure")
@@ -71,12 +84,19 @@ class ReleasePipelineTest(unittest.TestCase):
         self.state.write_text(json.dumps({
             "v1.0-1-pCP": {"tag_name": "v1.0-1-pCP", "draft": False}
         }))
+        self.changelog = self.root / "changelog"
+        self.changelog.write_text("".join(
+            f"rpi-eeprom ({version}) trixie; urgency=medium\n\n"
+            f"  * Changes for {version}\n\n -- Example <example@example.invalid>  date\n\n"
+            for version in ("1.3-1", "1.2-1", "1.1-1")
+        ))
         self.env = os.environ.copy()
         self.env.update({
             "PATH": f"{self.bin}:{self.env['PATH']}",
             "MOCK_GH_STATE": str(self.state),
             "UPSTREAM_URL": str(self.upstream),
             "RELEASE_REPOSITORY": "example/repo",
+            "MOCK_CHANGELOG": str(self.changelog),
         })
 
         self.run_cmd("git", "init", "-q", "--initial-branch=master", str(self.upstream))
@@ -176,6 +196,13 @@ class ReleasePipelineTest(unittest.TestCase):
             tag = f"v{version}-pCP"
             self.assertFalse(state[tag]["draft"])
             self.assertEqual(state[tag]["package"], f'VERSION="{version}-pCP"\n{version}\n')
+            self.assertEqual(state[tag]["notes_asset"],
+                             "Default 2711 firmware: pieeprom-test.bin\n"
+                             "Default 2712 firmware: pieeprom-test.bin\n")
+            self.assertIn(state[tag]["notes_asset"], state[tag]["notes"])
+            self.assertIn(f"* Changes for {version}", state[tag]["notes"])
+            other = "1.2-1" if version == "1.1-1" else "1.1-1"
+            self.assertNotIn(f"* Changes for {other}", state[tag]["notes"])
             self.assertEqual(self.git(self.repo, "show", f"{tag}:firmware-2711/default/pieeprom-test.bin"), version)
             self.run_cmd("git", "merge-base", "--is-ancestor", f"upstream-apt/{version}", tag, cwd=self.repo)
         self.assertNotIn("v0.9-1-pCP", self.git(self.repo, "tag", "--list"))
@@ -193,6 +220,19 @@ class ReleasePipelineTest(unittest.TestCase):
         state = json.loads(self.state.read_text())
         self.assertFalse(state["v1.1-1-pCP"]["draft"])
         self.assertFalse(state["v1.2-1-pCP"]["draft"])
+        self.assertIn("* Changes for 1.1-1", state["v1.1-1-pCP"]["notes"])
+        self.assertNotIn("Changes for", state["v1.1-1-pCP"]["notes_asset"])
+
+    def test_missing_or_unavailable_changelog_does_not_publish(self):
+        for contents, extra_env in (("", {}), ("", {"FAIL_CHANGELOG": "1"}),
+                                    ("rpi-eeprom (1.1-1) trixie; urgency=medium\n"
+                                     "rpi-eeprom (1.2-1) trixie; urgency=medium\n"
+                                     " -- Example  date\n", {})):
+            with self.subTest(extra_env=extra_env, contents=contents):
+                self.changelog.write_text(contents)
+                result = self.check_releases(self.env | extra_env, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("v1.1-1-pCP", json.loads(self.state.read_text()))
 
     def test_manual_historical_draft_does_not_become_latest(self):
         self.check_releases()

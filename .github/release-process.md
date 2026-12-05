@@ -23,6 +23,13 @@ workflow can also resume an existing tag manually; it never replaces a
 published release. Release creation uses the `RPI_EEPROM_RELEASE` secret,
 which needs permission to write repository contents.
 
+The release page includes the matching version's entry from the upstream
+APT changelog, in addition to the default firmware versions. The changelog
+branch is set by `upstream_changelog_branch` at the top of
+`package-release.sh` (currently `pios/trixie`).
+The uploaded `release_notes.md` remains limited to the firmware versions.
+Publication stops if the changelog cannot be fetched or the entry is missing.
+
 To test without publishing, run the **Test pCP Release Pipeline** workflow
 (`test_pcp_release.yml`) manually on `pCP`, or run
 `python3 -m unittest discover -s test -p 'test_release_pipeline.py'` from the

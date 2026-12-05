@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+upstream_changelog_branch=pios/trixie
+
 tag=${1:?An existing pCP release tag is required}
 repo=${RELEASE_REPOSITORY:-piCorePlayer/rpi-eeprom}
 if [[ ! "$tag" =~ ^v[0-9][0-9A-Za-z.+~_-]*-pCP$ ]]; then
@@ -52,11 +54,32 @@ mksquashfs ./sqfs-root rpi-eeprom.tcz -b 16384
 md5sum rpi-eeprom.tcz > rpi-eeprom.tcz.md5.txt
 unsquashfs -l rpi-eeprom.tcz | sed 's|squashfs-root/||' > rpi-eeprom.tcz.list
 
+gh api --method GET -H 'Accept: application/vnd.github.raw+json' \
+    'repos/raspberrypi/rpi-eeprom/contents/debian/changelog' \
+    -f "ref=$upstream_changelog_branch" > upstream-changelog
+upstream_version=${version%-pCP}
+if ! awk -v version="$upstream_version" '
+    found && /^rpi-eeprom \(/ { exit }
+    index($0, "rpi-eeprom (" version ") ") == 1 { found = 1 }
+    found { print }
+    found && /^ -- / { complete = 1; exit }
+    END { if (!complete) exit 1 }
+' upstream-changelog > upstream-entry; then
+    echo "Complete upstream APT changelog entry for $upstream_version not found." >&2
+    exit 1
+fi
+{
+    cat release_notes.md
+    printf '\n## Upstream APT changelog\n\n```text\n'
+    cat upstream-entry
+    printf '```\n'
+} > release-page-notes.md
+
 if [[ "$release" == null ]]; then
     gh release create "$tag" --repo "$repo" --verify-tag --draft \
-        --title "Release $tag" --notes-file release_notes.md
+        --title "Release $tag" --notes-file release-page-notes.md
 else
-    gh release edit "$tag" --repo "$repo" --title "Release $tag" --notes-file release_notes.md
+    gh release edit "$tag" --repo "$repo" --title "Release $tag" --notes-file release-page-notes.md
 fi
 gh release upload "$tag" --repo "$repo" --clobber \
     rpi-eeprom.tcz rpi-eeprom.tcz.md5.txt rpi-eeprom.tcz.list release_notes.md
