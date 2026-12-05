@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+upstream_changelog_branch=pios/trixie
+
 tag=${1:?An existing pCP release tag is required}
 repo=${RELEASE_REPOSITORY:-piCorePlayer/rpi-eeprom}
 if [[ ! "$tag" =~ ^v[0-9][0-9A-Za-z.+~_-]*-pCP$ ]]; then
@@ -52,8 +54,9 @@ mksquashfs ./sqfs-root rpi-eeprom.tcz -b 16384
 md5sum rpi-eeprom.tcz > rpi-eeprom.tcz.md5.txt
 unsquashfs -l rpi-eeprom.tcz | sed 's|squashfs-root/||' > rpi-eeprom.tcz.list
 
-gh api -H 'Accept: application/vnd.github.raw+json' \
-    'repos/raspberrypi/rpi-eeprom/contents/debian/changelog?ref=pios%2Ftrixie' > upstream-changelog
+gh api --method GET -H 'Accept: application/vnd.github.raw+json' \
+    'repos/raspberrypi/rpi-eeprom/contents/debian/changelog' \
+    -f "ref=$upstream_changelog_branch" > upstream-changelog
 upstream_version=${version%-pCP}
 if ! awk -v version="$upstream_version" '
     found && /^rpi-eeprom \(/ { exit }

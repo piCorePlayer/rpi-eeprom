@@ -21,7 +21,11 @@ args = sys.argv[1:]
 state_file = Path(os.environ["MOCK_GH_STATE"])
 state = json.loads(state_file.read_text())
 if args[0] == "api":
-    if "repos/raspberrypi/rpi-eeprom/contents/debian/changelog?ref=pios%2Ftrixie" in args:
+    if "repos/raspberrypi/rpi-eeprom/contents/debian/changelog" in args:
+        if "--method" not in args or args[args.index("--method") + 1] != "GET":
+            sys.exit("Changelog request must use GET")
+        if "-f" not in args or not args[args.index("-f") + 1].startswith("ref="):
+            sys.exit("Changelog request must specify a branch")
         if os.environ.get("FAIL_CHANGELOG"):
             sys.exit("Simulated changelog fetch failure")
         print(Path(os.environ["MOCK_CHANGELOG"]).read_text(), end="")
